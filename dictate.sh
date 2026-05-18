@@ -63,7 +63,12 @@ if [ "$1" = "copy" ]; then
     if [ "$STATE" = "result" ] && [ -f "$RESULT_FILE" ]; then
         xclip -selection clipboard < "$RESULT_FILE"
         sleep 0.1
-        xdotool key --clearmodifiers ctrl+v
+        # Release Super explicitly before pasting — don't use xdotool's
+        # --clearmodifiers, which "restores" the modifier afterwards and can
+        # leave Super virtually held if the paste blocks the X server long
+        # enough that the user releases the physical key in the meantime.
+        xdotool keyup super super_l super_r
+        xdotool key ctrl+v
         write_state "copied"
         # Reset to ready after a beat so the indicator shows "copied" briefly
         (sleep 2 && echo "ready" > "$STATE_FILE") &
