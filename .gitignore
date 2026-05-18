@@ -1,0 +1,15 @@
+# Upstream project — install separately if needed
+nerd-dictation/
+
+# Python
+__pycache__/
+*.pyc
+*.pyo
+*.egg-info/
+
+# Logs and editor cruft
+*.log
+*.swp
+.DS_Store
+.vscode/
+.idea/

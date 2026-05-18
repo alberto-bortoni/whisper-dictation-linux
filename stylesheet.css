@@ -1,0 +1,30 @@
+/* Dictation Indicator Styles */
+
+.dictation-label {
+    margin-left: 2px;
+    margin-right: 4px;
+}
+
+.dictation-ready {
+    color: #8ff0a4;  /* soft green */
+}
+
+.dictation-recording {
+    color: #ff7b63;  /* red/orange */
+}
+
+.dictation-transcribing {
+    color: #ffa348;  /* amber */
+}
+
+.dictation-result {
+    color: #99c1f1;  /* soft blue */
+}
+
+.dictation-copied {
+    color: #8ff0a4;  /* green */
+}
+
+.dictation-loading {
+    color: #ffa348;  /* amber */
+}

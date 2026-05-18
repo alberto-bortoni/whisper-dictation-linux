@@ -1,0 +1,218 @@
+#!/usr/bin/env python3
+"""
+whisper_server.py — Persistent Whisper Model Server
+
+Keeps the Whisper model loaded in memory and listens on a Unix socket
+for transcription requests. Eliminates ~2-7s model loading per dictation.
+"""
+
+import argparse
+import json
+import os
+import signal
+import socket
+import sys
+import threading
+import time
+
+try:
+    import ctypes
+    libc = ctypes.CDLL("libc.so.6")
+    libc.prctl(15, b"whisper-dictd", 0, 0, 0)
+except Exception:
+    pass
+
+SOCKET_PATH = "/tmp/whisper_dictation.sock"
+PID_FILE = "/tmp/whisper_server.pid"
+LOG_FILE = "/tmp/whisper_server.log"
+STATE_FILE = "/tmp/dictation_state"
+
+
+def log(msg):
+    timestamp = time.strftime("%Y-%m-%d %H:%M:%S")
+    line = f"[{timestamp}] {msg}"
+    print(line, flush=True)
+    try:
+        with open(LOG_FILE, "a") as f:
+            f.write(line + "\n")
+    except Exception:
+        pass
+
+
+def write_state(state):
+    try:
+        with open(STATE_FILE, "w") as f:
+            f.write(state)
+    except Exception:
+        pass
+
+
+def cleanup_files():
+    for f in [SOCKET_PATH, PID_FILE]:
+        try:
+            os.unlink(f)
+        except FileNotFoundError:
+            pass
+
+
+def handle_client(conn, model, model_name_str):
+    try:
+        data = b""
+        while True:
+            chunk = conn.recv(4096)
+            if not chunk:
+                break
+            data += chunk
+            try:
+                json.loads(data.decode("utf-8"))
+                break
+            except json.JSONDecodeError:
+                continue
+
+        if not data:
+            return
+
+        request = json.loads(data.decode("utf-8"))
+        command = request.get("command", "transcribe")
+
+        if command == "ping":
+            response = {"status": "ok", "model": model_name_str}
+            conn.sendall(json.dumps(response).encode("utf-8"))
+            return
+
+        if command == "transcribe":
+            audio_path = request.get("audio_path", "")
+            language = request.get("language", "en")
+
+            if not audio_path or not os.path.exists(audio_path):
+                response = {"status": "error", "message": f"File not found: {audio_path}"}
+                conn.sendall(json.dumps(response).encode("utf-8"))
+                return
+
+            write_state("transcribing")
+            log(f"Transcribing: {audio_path} (lang={language})")
+            t0 = time.time()
+
+            try:
+                result = model.transcribe(audio_path, fp16=False, language=language)
+                text = result["text"].strip()
+                elapsed = time.time() - t0
+                log(f"Done in {elapsed:.1f}s: \"{text[:60]}\"")
+
+                response = {
+                    "status": "ok",
+                    "text": text,
+                    "language": language,
+                    "elapsed": round(elapsed, 2),
+                }
+            except Exception as e:
+                log(f"Transcription error: {e}")
+                response = {"status": "error", "message": str(e)}
+
+            conn.sendall(json.dumps(response).encode("utf-8"))
+
+    except Exception as e:
+        log(f"Client handler error: {e}")
+        try:
+            conn.sendall(json.dumps({"status": "error", "message": str(e)}).encode("utf-8"))
+        except Exception:
+            pass
+    finally:
+        conn.close()
+
+
+def run_server(model_name_arg):
+    cleanup_files()
+
+    log(f"Loading whisper model '{model_name_arg}'...")
+    write_state("loading")
+    t0 = time.time()
+
+    import whisper
+    model = whisper.load_model(model_name_arg)
+    load_time = time.time() - t0
+    log(f"Model loaded in {load_time:.1f}s — server ready!")
+    write_state("ready")
+
+    with open(PID_FILE, "w") as f:
+        f.write(str(os.getpid()))
+
+    server = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+    server.bind(SOCKET_PATH)
+    os.chmod(SOCKET_PATH, 0o666)
+    server.listen(5)
+    server.settimeout(1.0)
+
+    shutdown_event = threading.Event()
+
+    def handle_signal(signum, frame):
+        log("Shutdown signal received")
+        shutdown_event.set()
+
+    signal.signal(signal.SIGTERM, handle_signal)
+    signal.signal(signal.SIGINT, handle_signal)
+
+    log(f"Listening on {SOCKET_PATH}")
+
+    try:
+        while not shutdown_event.is_set():
+            try:
+                conn, _ = server.accept()
+                t = threading.Thread(
+                    target=handle_client,
+                    args=(conn, model, model_name_arg),
+                    daemon=True,
+                )
+                t.start()
+            except socket.timeout:
+                continue
+    finally:
+        log("Shutting down...")
+        server.close()
+        cleanup_files()
+        write_state("off")
+        log("Server stopped")
+
+
+def main():
+    parser = argparse.ArgumentParser(description="Persistent Whisper server")
+    parser.add_argument("--model", default="small")
+    parser.add_argument("--stop", action="store_true")
+    parser.add_argument("--status", action="store_true")
+    args = parser.parse_args()
+
+    if args.stop:
+        if os.path.exists(PID_FILE):
+            try:
+                with open(PID_FILE) as f:
+                    pid = int(f.read().strip())
+                os.kill(pid, signal.SIGTERM)
+                print(f"Stopped (PID {pid})")
+            except ProcessLookupError:
+                print("Not running (stale PID)")
+            finally:
+                cleanup_files()
+                write_state("off")
+        else:
+            print("Not running")
+        return
+
+    if args.status:
+        if os.path.exists(PID_FILE):
+            with open(PID_FILE) as f:
+                pid = f.read().strip()
+            try:
+                os.kill(int(pid), 0)
+                print(f"Running (PID {pid})")
+            except ProcessLookupError:
+                print("Not running (stale PID)")
+                cleanup_files()
+        else:
+            print("Not running")
+        return
+
+    run_server(args.model)
+
+
+if __name__ == "__main__":
+    main()
