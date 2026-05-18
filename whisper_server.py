@@ -94,8 +94,13 @@ def handle_client(conn, model, model_name_str):
             t0 = time.time()
 
             try:
-                result = model.transcribe(audio_path, fp16=False, language=language)
-                text = result["text"].strip()
+                segments, _ = model.transcribe(
+                    audio_path,
+                    language=language,
+                    vad_filter=True,
+                    beam_size=5,
+                )
+                text = "".join(seg.text for seg in segments).strip()
                 elapsed = time.time() - t0
                 log(f"Done in {elapsed:.1f}s: \"{text[:60]}\"")
 
@@ -128,10 +133,15 @@ def run_server(model_name_arg):
     write_state("loading")
     t0 = time.time()
 
-    import whisper
-    model = whisper.load_model(model_name_arg)
+    from faster_whisper import WhisperModel
+    device = os.environ.get("DICTATION_DEVICE", "cuda")
+    compute_type = os.environ.get("DICTATION_COMPUTE_TYPE", "float16" if device == "cuda" else "int8")
+    local_only = os.environ.get("DICTATION_LOCAL_ONLY", "1") == "1"
+    model = WhisperModel(
+        model_name_arg, device=device, compute_type=compute_type, local_files_only=local_only
+    )
     load_time = time.time() - t0
-    log(f"Model loaded in {load_time:.1f}s — server ready!")
+    log(f"Model loaded in {load_time:.1f}s on {device}/{compute_type} — server ready!")
     write_state("ready")
 
     with open(PID_FILE, "w") as f:
@@ -176,7 +186,7 @@ def run_server(model_name_arg):
 
 def main():
     parser = argparse.ArgumentParser(description="Persistent Whisper server")
-    parser.add_argument("--model", default="small")
+    parser.add_argument("--model", default="mobiuslabsgmbh/faster-whisper-large-v3-turbo")
     parser.add_argument("--stop", action="store_true")
     parser.add_argument("--status", action="store_true")
     args = parser.parse_args()

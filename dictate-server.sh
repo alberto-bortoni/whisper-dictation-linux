@@ -12,7 +12,7 @@
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 CONDA_SETUP="/home/abortoni/anaconda3/etc/profile.d/conda.sh"
 CONDA_ENV="whisper"
-MODEL="${DICTATION_MODEL:-small}"
+MODEL="${DICTATION_MODEL:-mobiuslabsgmbh/faster-whisper-large-v3-turbo}"
 PID_FILE="/tmp/whisper_server.pid"
 LOG_FILE="/tmp/whisper_server.log"
 STATE_FILE="/tmp/dictation_state"
