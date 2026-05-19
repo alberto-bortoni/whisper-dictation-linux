@@ -289,6 +289,23 @@ This isn't fixed in the script today because it's brittle and the author runs X1
 **Shortcuts stopped working after a system update**
 - GNOME custom shortcuts occasionally lose their commands across major upgrades. Re-check Step 6.
 
+**Server crashes with `CUDA failed with error unknown error` after laptop suspend / resume**
+- The proprietary NVIDIA driver drops VRAM contents on suspend by default. After resume, `nvidia-smi` looks healthy but any new CUDA compute context fails to initialise. Reproduces every suspend/resume cycle whether or not the server was running at the time.
+- One-shot rescue (no reboot): `sudo rmmod nvidia_uvm && sudo modprobe nvidia_uvm`. Then re-launch the server.
+- Permanent fix — tell the driver to preserve VRAM across suspend (NVIDIA's official mechanism, used by the already-enabled `nvidia-suspend.service` / `nvidia-resume.service` units):
+  ```bash
+  echo 'options nvidia NVreg_PreserveVideoMemoryAllocations=1' | \
+      sudo tee /etc/modprobe.d/nvidia-power-management.conf
+  sudo update-initramfs -u
+  sudo reboot
+  ```
+  After reboot, verify with `cat /proc/driver/nvidia/params | grep Preserve` — should read `PreserveVideoMemoryAllocations: 1`.
+- Confirm the three NVIDIA suspend services are enabled (they ship with `nvidia-utils-*` but a few setups have them masked):
+  ```bash
+  systemctl is-enabled nvidia-suspend.service nvidia-resume.service nvidia-hibernate.service
+  ```
+- Tradeoff: suspend takes a couple of seconds longer because used VRAM (~3 GB with the default model loaded) is serialised into system RAM.
+
 ## License
 
 MIT — see `LICENSE`.
