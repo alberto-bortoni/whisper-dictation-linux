@@ -105,6 +105,32 @@ nvidia-smi | head -20
 
 This determines whether torch+CUDA are already installed (just add `faster-whisper`) or whether the env is pure-CPU (full reinstall path).
 
+## Known bugs
+
+### End-of-dictation hallucination ("haywire tail")
+
+**Status:** fix committed on branch `fix-tail-hallucination` (not merged). User wants to A/B test before merging — do not merge into `main` until they confirm.
+
+**Symptom:** On longer dictations — especially ones that end on trailing silence (user finishes a sentence, then there's a beat before they hit the stop shortcut) — the transcription appends invented filler that was never spoken. Generic, plausible-sounding runaway text: "...and then I went this place and that place and it's very important to...". The actual speech is correct; the garbage is at the *tail*. Short clips can show it too, but long ones are worse.
+
+**Root cause:** two faster-whisper defaults, both active in the `main` version of the `model.transcribe()` call ([whisper_server.py](whisper_server.py), the call in `handle_client`):
+
+1. **`condition_on_previous_text=True` (default) — the primary cause.** Whisper transcribes in 30s windows and feeds each window's output back as the *prompt* for the next. Good for cross-window coherence (punctuation, consistent names/terms), but it means one bad/hallucinated phrase seeds the next window and amplifies into a runaway loop. Same knob produces both the benefit and the failure — you can't tune them apart.
+2. **No guard against hallucinating over silence, or against n-gram repetition loops.** Trailing room-tone/breath is non-speech audio, and Whisper emits canned filler on non-speech. `vad_filter=True` helps but Silero's defaults don't trim aggressively, and VAD does nothing for cause #1.
+
+**Not the cause (ruled out):** corrupt WAV (`arecord` finalizes the header on SIGTERM; faster-whisper decodes PCM frames via ffmpeg regardless), and stale server/model state (every `transcribe()` call is independent — which is why the user observed that `server-kill` / reloading the model makes no difference; that confirms it's per-call inference params, not accumulated state).
+
+**Fix (on the branch):** the `transcribe()` call now sets
+
+- `condition_on_previous_text=condition_prev` where `condition_prev` reads env `DICTATION_CONDITION_PREV` (default `"0"` → off). Set `DICTATION_CONDITION_PREV=1` to restore the context behavior and A/B the coherence-vs-hallucination tradeoff.
+- `hallucination_silence_threshold=2.0` — skip silent gaps >2s instead of inventing over them.
+- `no_repeat_ngram_size=3` — block "here and there and here and there" repetition loops.
+- explicit `vad_parameters=dict(min_silence_duration_ms=500)`.
+
+The two guards (`hallucination_silence_threshold`, `no_repeat_ngram_size`) stay on regardless of the `DICTATION_CONDITION_PREV` toggle, so even with context re-enabled the branch spirals less than `main`.
+
+**How to test:** `git checkout fix-tail-hallucination` → `./dictate-server.sh restart` (must restart so new params load) → dictate a long passage ending on a hard stop and verify the tail is clean. Revert with `git checkout main` + restart. Requires faster-whisper ≥ 1.0 for these params (machine has 1.2.1).
+
 ## Environmental gotchas (known)
 
 ### Suspend/resume kills CUDA without `PreserveVideoMemoryAllocations`
