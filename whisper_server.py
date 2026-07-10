@@ -26,6 +26,7 @@ SOCKET_PATH = "/tmp/whisper_dictation.sock"
 PID_FILE = "/tmp/whisper_server.pid"
 LOG_FILE = "/tmp/whisper_server.log"
 STATE_FILE = "/tmp/dictation_state"
+RESULT_FILE = "/tmp/dictation_result.txt"
 
 
 def log(msg):
@@ -103,6 +104,22 @@ def handle_client(conn, model, model_name_str):
                 text = "".join(seg.text for seg in segments).strip()
                 elapsed = time.time() - t0
                 log(f"Done in {elapsed:.1f}s: \"{text[:60]}\"")
+
+                # Persist the result server-side BEFORE replying: if the
+                # client timed out and hung up, the text still lands on disk
+                # and Super+R can paste it once we flip the state to "result".
+                if text:
+                    try:
+                        with open(RESULT_FILE, "w") as f:
+                            f.write(text + "\n")
+                        # Don't stomp the state if the user already started
+                        # a new recording while this one was finishing.
+                        with open(STATE_FILE) as f:
+                            current = f.read().strip()
+                        if current in ("transcribing", "ready"):
+                            write_state("result")
+                    except Exception as e:
+                        log(f"Failed to write result file: {e}")
 
                 response = {
                     "status": "ok",

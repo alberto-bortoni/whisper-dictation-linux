@@ -11,6 +11,7 @@
 ###############################################################################
 
 RECORDING="/tmp/dictation_recording.wav"
+BACKUP_PREFIX="/tmp/dictation_backup_"   # rolling copies of the last 3 recordings
 RESULT_FILE="/tmp/dictation_result.txt"
 PID_FILE="/tmp/dictation_pid"
 LANG_FILE="/tmp/dictation_lang"
@@ -119,7 +120,19 @@ if [ -f "$PID_FILE" ]; then
         fi
     fi
 
+    # Rotate rolling backups (newest = _1) BEFORE anything can go wrong,
+    # so a failed transcription never loses the audio.
+    rm -f "${BACKUP_PREFIX}3.wav"
+    [ -f "${BACKUP_PREFIX}2.wav" ] && mv "${BACKUP_PREFIX}2.wav" "${BACKUP_PREFIX}3.wav"
+    [ -f "${BACKUP_PREFIX}1.wav" ] && mv "${BACKUP_PREFIX}1.wav" "${BACKUP_PREFIX}2.wav"
+    cp "$RECORDING" "${BACKUP_PREFIX}1.wav"
+
     write_state "transcribing"
+
+    # Timeout proportional to audio length: S16_LE 16kHz mono = 32000 bytes/s.
+    # 120s floor + 1x realtime headroom (observed GPU speed is ~0.5x realtime).
+    WAV_BYTES=$(stat -c%s "$RECORDING")
+    TIMEOUT=$(( 120 + (WAV_BYTES - 44) / 32000 ))
 
     # Send to whisper server
     RESPONSE=$(python3 -c "
@@ -127,7 +140,7 @@ import socket, json, sys
 sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
 try:
     sock.connect('$SOCKET')
-    sock.settimeout(120)
+    sock.settimeout($TIMEOUT)
     request = json.dumps({
         'command': 'transcribe',
         'audio_path': '$RECORDING',

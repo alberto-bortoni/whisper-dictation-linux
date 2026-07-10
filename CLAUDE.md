@@ -42,7 +42,8 @@ whisper-dictation/
 |---|---|
 | `/tmp/dictation_state` | Current state string, polled by GNOME extension |
 | `/tmp/dictation_recording.wav` | In-progress recording |
-| `/tmp/dictation_result.txt` | Last transcription text |
+| `/tmp/dictation_result.txt` | Last transcription text (written by both client and server) |
+| `/tmp/dictation_backup_{1,2,3}.wav` | Rolling backups of the last 3 recordings (newest = 1); cleared on reboot like all of /tmp |
 | `/tmp/dictation_pid` | arecord PID for the active recording |
 | `/tmp/dictation_lang` | Language locked at recording start |
 | `/tmp/dictation_lock` | Race lock for double-tap |
@@ -130,6 +131,17 @@ This determines whether torch+CUDA are already installed (just add `faster-whisp
 The two guards (`hallucination_silence_threshold`, `no_repeat_ngram_size`) stay on regardless of the `DICTATION_CONDITION_PREV` toggle, so even with context re-enabled the branch spirals less than `main`.
 
 **How to test:** `git checkout fix-tail-hallucination` → `./dictate-server.sh restart` (must restart so new params load) → dictate a long passage ending on a hard stop and verify the tail is clean. Revert with `git checkout main` + restart. Requires faster-whisper ≥ 1.0 for these params (machine has 1.2.1).
+
+### Lost long dictations on client timeout (fixed on `robust-long-dictations`)
+
+**Status:** fix on branch `robust-long-dictations` (2026-07-09), pending user verification.
+
+**Symptom:** a ~20-min dictation transcribed successfully server-side (143s for one observed 5-min case; long ones take minutes) but `dictate.sh` had a hard-coded `sock.settimeout(120)`. The client timed out, treated it as failure, `rm -f`'d the WAV, never wrote the result file — audio and text both gone. Server log showed `Client handler error: [Errno 32] Broken pipe` right after the successful `Done in …s` line.
+
+**Fix (three layers):**
+1. `dictate.sh` computes the socket timeout from the WAV size (`120 + audio_seconds`, S16_LE 16kHz mono = 32000 B/s) — a 30-min recording gets ~32 min.
+2. `dictate.sh` rotates `/tmp/dictation_backup_{1,2,3}.wav` (newest = 1) via cp *before* contacting the server, so the raw audio of the last 3 dictations always survives. `cancel` intentionally does not create a backup.
+3. `whisper_server.py` writes `/tmp/dictation_result.txt` itself before replying on the socket, and flips state to `result` (only if state is still `transcribing`/`ready`, so it can't stomp a new recording) — so even a dead client leaves the text pasteable via Super+R.
 
 ## Environmental gotchas (known)
 
