@@ -132,9 +132,9 @@ The two guards (`hallucination_silence_threshold`, `no_repeat_ngram_size`) stay 
 
 **How to test:** `git checkout fix-tail-hallucination` → `./dictate-server.sh restart` (must restart so new params load) → dictate a long passage ending on a hard stop and verify the tail is clean. Revert with `git checkout main` + restart. Requires faster-whisper ≥ 1.0 for these params (machine has 1.2.1).
 
-### Lost long dictations on client timeout (fixed on `robust-long-dictations`)
+### Lost long dictations on client timeout (fixed)
 
-**Status:** fix on branch `robust-long-dictations` (2026-07-09), pending user verification.
+**Status:** fixed on `main` (2026-07-09). Requires `./dictate-server.sh restart` to take effect.
 
 **Symptom:** a ~20-min dictation transcribed successfully server-side (143s for one observed 5-min case; long ones take minutes) but `dictate.sh` had a hard-coded `sock.settimeout(120)`. The client timed out, treated it as failure, `rm -f`'d the WAV, never wrote the result file — audio and text both gone. Server log showed `Client handler error: [Errno 32] Broken pipe` right after the successful `Done in …s` line.
 
