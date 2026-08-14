@@ -196,3 +196,20 @@ If a user reports "CUDA broke after suspend/sleep," check `cat /proc/driver/nvid
 - Initial commit pushed to GitHub (origin/main)
 - Removed unused `nerd-dictation/` upstream copy from the repo
 - MIT license, basic `.gitignore`
+
+### 2026-08-13 — Wayland paste fix
+
+Reported symptom: dictation and transcription fine, but Super+R stopped pasting; the text was still reachable with a manual Ctrl+V. Nothing in the repo had changed.
+
+Diagnosis — the session had silently flipped from **Xorg to Wayland on 2026-08-06**, and `xdotool` is X11-only. Full write-up under Environmental gotchas → "Session flipped from Xorg to Wayland". Key evidence: `Xorg.1.log` stops at 2026-08-06 15:28, `last` shows display-named sessions before that date and `tty2` after, `loginctl … -p Type` reports `wayland`, and `xlsclients` lists only `gsd-xsettings` / `ibus-x11` / `mutter-x11-frames` — no X11 application window for the XTEST keystroke to land in. `xclip` kept working throughout because mutter bridges the X and Wayland selections, which is what made the failure look partial.
+
+Changes (commit `77feb4f`):
+- `dictate.sh copy` branches on `is_wayland()`; Wayland path prefers `wl-copy`, falls back to `xclip`, writes the new `paste` state, and has a 5s watchdog so the indicator can't strand.
+- `extension.js` injects Ctrl+V through a Clutter virtual input device, edge-triggered, disarmed on the first poll after `enable()`, and waits up to 2s for Super to be released first.
+- X11 path kept intact; its `keyup` keysyms corrected to `Super_L Super_R`.
+
+`ydotool` was evaluated and rejected — see planned-work item 4 for why.
+
+Also fixed in passing: the deployed clone at `~/.local/share/whisper-dictation` was 3 commits behind and still ran the hard-coded 120s socket timeout, i.e. the long-dictation data-loss bug was live in the copy the shortcuts actually execute even though `main` had been fixed on 2026-07-09. It has been fast-forwarded and the whisper server restarted. See the deploy note in Hardware / environment.
+
+Deployment state at end of session: scripts, extension files and server all updated and enabled; **the running GNOME Shell was still holding the old `extension.js` in memory**, since Wayland can only pick it up on logout/login.
