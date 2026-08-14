@@ -17,10 +17,16 @@ Keyboard-driven dictation tool for Linux. Pipeline:
 ## Hardware / environment
 
 - **NVIDIA RTX A1000 6GB Laptop** (Ampere, driver 535.288.01, CUDA 12.2)
-- **Ubuntu 24**, GNOME 46, **probably Wayland** (user said "I think so since Ubuntu 24" — verify with `echo $XDG_SESSION_TYPE`)
+- **Ubuntu 24**, GNOME 46, **Wayland since 2026-08-06** — before that the machine ran **Xorg**, which is why the X11-only tooling worked for so long. See "Session flipped from Xorg to Wayland" under Environmental gotchas.
 - Conda env: `whisper` (currently has `openai-whisper`, CPU-only inference today)
-- Repo lives at `~/whisper-dictation/`
-- GNOME extension installed at `~/.local/share/gnome-shell/extensions/dictation-indicator@abortoni/`
+- Development repo lives at `~/Documents/src/whisper-dictation/`
+- **The shortcuts do not run that repo.** They run a second clone at `~/.local/share/whisper-dictation/` (real files, deliberately not a symlink). It is the deployed copy, and it drifts — it sat 3 commits behind for a month, still carrying the hard-coded 120s socket timeout after that bug was fixed. **After changing `dictate.sh`, `dictate-server.sh` or `whisper_server.py`, deploy it:**
+  ```bash
+  git -C ~/.local/share/whisper-dictation pull ~/Documents/src/whisper-dictation main
+  ```
+  Verify what the shortcuts actually point at with:
+  `gsettings get org.gnome.settings-daemon.plugins.media-keys custom-keybindings` and then the `command` key of each entry.
+- GNOME extension installed at `~/.local/share/gnome-shell/extensions/dictation-indicator@abortoni/` — also a copy, deploy `extension.js` / `metadata.json` / `stylesheet.css` there and **log out and back in** (on Wayland `Alt+F2` → `r` does not work)
 
 ## File map
 
@@ -51,7 +57,9 @@ whisper-dictation/
 | `/tmp/whisper_server.pid` | Whisper server PID |
 | `/tmp/whisper_server.log` | Whisper server log |
 
-States: `off`, `loading`, `ready`, `recording_en`, `recording_es`, `transcribing`, `result`, `copied`
+States: `off`, `loading`, `ready`, `recording_en`, `recording_es`, `transcribing`, `result`, `paste`, `copied`
+
+`paste` is Wayland-only: `dictate.sh copy` sets it to ask the GNOME extension to inject Ctrl+V, and the extension writes `copied` once it has. On X11 `dictate.sh` pastes with `xdotool` itself and `paste` is never used.
 
 ## Current pain point
 
@@ -74,11 +82,10 @@ faster-whisper has built-in Silero VAD via `vad_filter=True`. Strips silences be
 ### 3. Bump default model
 `small` → `large-v3-turbo`. Better accuracy at similar or better speed than CPU `small` today. Keep the `DICTATION_MODEL` env override so the user can A/B.
 
-### 4. Wayland clipboard fix
-`xclip` and `xdotool` are X11-only. If on Wayland, current `dictate.sh copy` may be silently failing or only working through XWayland. Plan:
-- Detect: `[ "$XDG_SESSION_TYPE" = "wayland" ]`
-- Replace `xclip -selection clipboard` with `wl-copy` (package: `wl-clipboard`)
-- For simulating `Ctrl+V`: either drop auto-paste and rely on manual paste, or use `ydotool` (requires uinput setup — heavier). Default to manual paste; offer ydotool as optional advanced setup.
+### 4. Wayland clipboard fix — **DONE (2026-08-13)**
+Implemented; see "Session flipped from Xorg to Wayland" under Environmental gotchas for the full story. Summary: `dictate.sh copy` now branches on `is_wayland()`, prefers `wl-copy` when installed (falls back to `xclip`, which still works via mutter's selection bridge), and delegates the Ctrl+V keystroke to the GNOME extension instead of `xdotool`.
+
+`ydotool` was evaluated and rejected: Ubuntu 24.04 ships 0.1.8, whose package contains **only** `/usr/bin/ydotool` — no `ydotoold` daemon, no udev rule, no systemd unit. It would need root, a `/dev/uinput` udev rule, adding the user to the `input` group, and a re-login, and it still has no way to release a held modifier. The extension route needs none of that.
 
 ### 5. Documentation overhaul (README.md)
 The current README has the basics but a clean replication on a fresh laptop has gaps. Rewrite to cover end-to-end:
@@ -144,6 +151,29 @@ The two guards (`hallucination_silence_threshold`, `no_repeat_ngram_size`) stay 
 3. `whisper_server.py` writes `/tmp/dictation_result.txt` itself before replying on the socket, and flips state to `result` (only if state is still `transcribing`/`ready`, so it can't stomp a new recording) — so even a dead client leaves the text pasteable via Super+R.
 
 ## Environmental gotchas (known)
+
+### Session flipped from Xorg to Wayland on 2026-08-06 (broke Super+R paste)
+
+**Symptom:** dictation and transcription work fine, the text lands on the clipboard and pastes with a manual Ctrl+V — but Super+R stops pasting anything. Nothing in the repo changed.
+
+**Root cause:** the desktop session silently switched from **Xorg to Wayland**. `xdotool` is X11-only: its XTEST keystroke is injected into Xwayland, where it can only be delivered to an X11 window holding X input focus. Once every real application window is Wayland-native there is no such window, so the synthetic Ctrl+V goes nowhere. `xclip` keeps working because mutter bridges the X and Wayland selections in both directions — which is exactly why the failure looks like "copy works, paste doesn't".
+
+**How to confirm the flip and date it:**
+
+```bash
+loginctl show-session $(loginctl | awk '/'$USER'/{print $1; exit}') -p Type   # wayland vs x11
+ls -la ~/.local/share/xorg/                # Xorg.*.log stops being written when X11 sessions stop
+last -F | head                             # X11 sessions show a display (":1"), Wayland ones show tty2
+xlsclients                                 # if only gsd-xsettings/ibus-x11/mutter-x11-frames → no X11 app windows
+```
+
+On this machine `Xorg.1.log` was last written 2026-08-06 15:28; the 15:31 reboot was the first boot of kernel **7.0.0-28-generic** (installed 07-30, previous boot ran 6.17.0-40), and every session since is Wayland.
+
+**Why it flipped (most likely):** GDM prefers Xorg on NVIDIA via `/usr/lib/udev/rules.d/61-gdm.rules`, but that rule only matches `ACTION=="bind"`. `nvidia-drm` now loads during early boot from the initramfs (`lsinitramfs /boot/initrd.img-$(uname -r) | grep -c nvidia` → 18), so udev never emits the bind event GDM waits on, no `GDM_PREFER_XORG` property is set on the PCI device, and GDM falls back to its Wayland default. Note this is inference — `/var/lib/AccountsService/users/$USER` is root-only, so a login-screen session choice can't be fully ruled out. Both `/usr/share/xsessions/ubuntu.desktop` and `/usr/share/wayland-sessions/ubuntu.desktop` exist, so a saved session named "ubuntu" resolves to whichever GDM currently allows — it can flip with no user action.
+
+**Fix applied:** keep Wayland; move the keystroke into the GNOME extension (planned-work item 4 above). Reverting to Xorg (gear icon at the login screen → "Ubuntu on Xorg") also restores the old behaviour with no code change, but is not what this repo does.
+
+**Latent bug found alongside it:** the X11 path's `xdotool keyup super super_l super_r` was two-thirds dead — `super_l` and `super_r` are not valid keysym names and xdotool skips them with `No such key name`. Only bare `super` resolved (via xdotool's internal alias table → `Super_L`). Now spelled `Super_L Super_R`.
 
 ### Suspend/resume kills CUDA without `PreserveVideoMemoryAllocations`
 On the proprietary NVIDIA driver, VRAM contents are dropped at suspend by default. After resume, `nvidia-smi` still works (kernel module survived) but any new CUDA compute context fails with `RuntimeError: CUDA failed with error unknown error` at `ctranslate2.models.Whisper(...)` time. This happens whether or not anything was using the GPU at suspend — killing the dictation server before sleeping does **not** prevent it.

@@ -29,6 +29,10 @@ read_state() {
     cat "$STATE_FILE" 2>/dev/null || echo "off"
 }
 
+is_wayland() {
+    [ "$XDG_SESSION_TYPE" = "wayland" ] || [ -n "$WAYLAND_DISPLAY" ]
+}
+
 # ── server-kill: cancel everything + unload model ────────────────────────────
 if [ "$1" = "server-kill" ]; then
     # Cancel any active recording
@@ -62,17 +66,40 @@ fi
 if [ "$1" = "copy" ]; then
     STATE=$(read_state)
     if [ "$STATE" = "result" ] && [ -f "$RESULT_FILE" ]; then
-        xclip -selection clipboard < "$RESULT_FILE"
+        # Clipboard. wl-copy is the native Wayland path; xclip still works there
+        # too because mutter bridges the X and Wayland selections, so it stays
+        # the fallback (and is the only option on X11).
+        if is_wayland && command -v wl-copy >/dev/null 2>&1; then
+            wl-copy < "$RESULT_FILE"
+        else
+            xclip -selection clipboard < "$RESULT_FILE"
+        fi
         sleep 0.1
-        # Release Super explicitly before pasting — don't use xdotool's
-        # --clearmodifiers, which "restores" the modifier afterwards and can
-        # leave Super virtually held if the paste blocks the X server long
-        # enough that the user releases the physical key in the meantime.
-        xdotool keyup super super_l super_r
-        xdotool key ctrl+v
-        write_state "copied"
-        # Reset to ready after a beat so the indicator shows "copied" briefly
-        (sleep 2 && echo "ready" > "$STATE_FILE") &
+
+        if is_wayland; then
+            # xdotool is X11-only. Its XTEST events land inside Xwayland, which
+            # has no focused X11 client to deliver them to once every real app
+            # window is Wayland-native — so the keystroke goes nowhere. Hand the
+            # paste to the GNOME extension, which injects it through Clutter's
+            # virtual input device at the compositor level. The extension also
+            # waits for Super to be released and then writes "copied"/"ready".
+            write_state "paste"
+            # Safety net: if the extension isn't loaded, don't strand the
+            # indicator on "paste" forever. Text is on the clipboard regardless.
+            (sleep 5 && [ "$(read_state)" = "paste" ] && write_state "ready") &
+        else
+            # X11: release Super before pasting, so the synthetic Ctrl+V isn't
+            # delivered as Super+Ctrl+V. Don't use xdotool's --clearmodifiers,
+            # which "restores" the modifier afterwards and can leave Super
+            # virtually held if the user lets go during the paste.
+            # Note the capitalised keysyms — "super_l"/"super_r" are not valid
+            # key names and xdotool silently ignores them.
+            xdotool keyup Super_L Super_R
+            xdotool key ctrl+v
+            write_state "copied"
+            # Reset to ready after a beat so the indicator shows "copied" briefly
+            (sleep 2 && echo "ready" > "$STATE_FILE") &
+        fi
     fi
     exit 0
 fi
