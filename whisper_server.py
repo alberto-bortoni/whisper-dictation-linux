@@ -28,6 +28,13 @@ LOG_FILE = "/tmp/whisper_server.log"
 STATE_FILE = "/tmp/dictation_state"
 RESULT_FILE = "/tmp/dictation_result.txt"
 
+# Languages "auto" mode may choose between. Whisper's own detector ranks ~100
+# languages and can land on a neighbour (Spanish → Portuguese/Galician), so we
+# only take the most probable language out of this set.
+AUTO_LANGUAGES = [
+    l.strip() for l in os.environ.get("DICTATION_AUTO_LANGS", "en,es").split(",") if l.strip()
+]
+
 
 def log(msg):
     timestamp = time.strftime("%Y-%m-%d %H:%M:%S")
@@ -54,6 +61,21 @@ def cleanup_files():
             os.unlink(f)
         except FileNotFoundError:
             pass
+
+
+def pick_language(model, audio):
+    """Detect the spoken language, restricted to AUTO_LANGUAGES."""
+    try:
+        _, _, all_probs = model.detect_language(audio=audio, vad_filter=True)
+    except Exception as e:
+        # e.g. VAD found no speech at all; transcribe() will cope with that.
+        log(f"Language detection failed ({e}), using {AUTO_LANGUAGES[0]}")
+        return AUTO_LANGUAGES[0]
+    probs = dict(all_probs)
+    language = max(AUTO_LANGUAGES, key=lambda l: probs.get(l, 0.0))
+    log("Detected: " + ", ".join(f"{l}={probs.get(l, 0.0):.2f}" for l in AUTO_LANGUAGES)
+        + f" → {language}")
+    return language
 
 
 def handle_client(conn, model, model_name_str):
@@ -95,8 +117,12 @@ def handle_client(conn, model, model_name_str):
             t0 = time.time()
 
             try:
+                from faster_whisper import decode_audio
+                audio = decode_audio(audio_path)
+                if language == "auto":
+                    language = pick_language(model, audio)
                 segments, _ = model.transcribe(
-                    audio_path,
+                    audio,
                     language=language,
                     vad_filter=True,
                     beam_size=5,

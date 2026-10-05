@@ -5,9 +5,9 @@ Keyboard-driven, GPU-accelerated speech-to-text dictation for Linux + GNOME. Pow
 ## How it works
 
 ```
-Super+W / Super+E ──► dictate.sh ──► arecord ──► /tmp/dictation_recording.wav
+Super+W ──────────► dictate.sh ──► arecord ──► /tmp/dictation_recording.wav
                                                           │
-                       (second press of either key stops) │
+                         (second press of Super+W stops) │
                                                           ▼
                               Unix socket  ──► whisper_server.py (model resident in VRAM)
                                                           │
@@ -19,7 +19,7 @@ Super+R ──► dictate.sh copy ──► xclip + xdotool ctrl+v ──┘
 GNOME extension polls /tmp/dictation_state every 500 ms and renders the top-bar pill.
 ```
 
-Language is locked when you press start, not when you stop, so the second press can be either `Super+W` or `Super+E`. There is no auto-typing — transcribed text is held until you explicitly paste it with `Super+R`.
+There is one dictation key for both English and Spanish: the server detects which of the two you spoke (it never picks any other language) and transcribes in it. A dictation is transcribed in a single language — don't switch mid-recording. `dictate.sh en` / `dictate.sh es` force a language from the command line; forcing the wrong one makes Whisper translate instead of transcribe, which is why there is no per-language shortcut. Set `DICTATION_AUTO_LANGS` (default `en,es`) to change the candidate languages. There is no auto-typing — transcribed text is held until you explicitly paste it with `Super+R`.
 
 ## Requirements
 
@@ -125,15 +125,13 @@ The defaults this project uses:
 
 | Action | Suggested shortcut | Command (replace `<HOME>` with your `$HOME`) |
 |---|---|---|
-| Start/stop English dictation | `Super+W` | `<HOME>/.local/share/whisper-dictation/dictate.sh en` |
-| Start/stop Spanish dictation | `Super+E` | `<HOME>/.local/share/whisper-dictation/dictate.sh es` |
+| Start/stop dictation (EN/ES auto-detected) | `Super+W` | `<HOME>/.local/share/whisper-dictation/dictate.sh auto` |
 | Paste last transcription | `Super+R` | `<HOME>/.local/share/whisper-dictation/dictate.sh copy` |
 | Cancel current recording | `Super+C` | `<HOME>/.local/share/whisper-dictation/dictate.sh cancel` |
 | Kill server + unload model | `Super+Shift+C` | `<HOME>/.local/share/whisper-dictation/dictate.sh server-kill` |
 
-**Check for conflicts first.** Open Settings → Keyboard → View and Customize Shortcuts, search for `Super+W`, `Super+E`, etc. Common collisions:
+**Check for conflicts first.** Open Settings → Keyboard → View and Customize Shortcuts, search for `Super+W`, `Super+R`, etc. Common collisions:
 - `Super+W` is not bound by default on GNOME 46, but window managers like `tiling-shell` or `pop-shell` may grab it.
-- `Super+E` is unbound by default. Some users have it pointed at Nautilus.
 - `Super+R` is unbound by default but is muscle memory for "run" on Windows.
 
 If any of those are taken and you don't want to give them up, pick any other free combo — the script doesn't care which keys trigger it.
@@ -184,7 +182,7 @@ systemctl --user enable --now whisper-dictation.service
 journalctl --user -u whisper-dictation.service -f   # follow logs
 ```
 
-To skip auto-start entirely: do nothing — the server lazy-loads on the first `Super+W`/`Super+E` press. The first dictation after boot will pay the ~3 s model-load cost.
+To skip auto-start entirely: do nothing — the server lazy-loads on the first `Super+W` press. The first dictation after boot will pay the ~3 s model-load cost.
 
 ## Daily usage
 

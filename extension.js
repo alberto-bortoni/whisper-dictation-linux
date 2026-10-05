@@ -10,6 +10,7 @@
  *   ready          → 🎙 RDY
  *   recording_en   → 🔴 EN
  *   recording_es   → 🔴 ES
+ *   recording_auto → 🔴 REC  (language detected after recording)
  *   transcribing   → ⏳ ...
  *   result         → 📋 CPY
  *   paste          → 📋 PST   (Wayland only — see below)
@@ -55,6 +56,7 @@ const STATE_DISPLAY = {
     'ready':          {icon: '🎙', label: 'RDY',   visible: true,  style: 'dictation-ready'},
     'recording_en':   {icon: '🔴', label: 'EN',    visible: true,  style: 'dictation-recording'},
     'recording_es':   {icon: '🔴', label: 'ES',    visible: true,  style: 'dictation-recording'},
+    'recording_auto': {icon: '🔴', label: 'REC',   visible: true,  style: 'dictation-recording'},
     'transcribing':   {icon: '⏳', label: '...',   visible: true,  style: 'dictation-transcribing'},
     'result':         {icon: '📋', label: 'CPY',   visible: true,  style: 'dictation-result'},
     'paste':          {icon: '📋', label: 'PST',   visible: true,  style: 'dictation-result'},

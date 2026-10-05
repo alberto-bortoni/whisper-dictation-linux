@@ -3,8 +3,8 @@
 # dictate.sh — Unified Dictation Script
 #
 # Shortcuts:
-#   dictate.sh en           Super+W   Start/stop English recording
-#   dictate.sh es           Super+E   Start/stop Spanish recording
+#   dictate.sh [auto]       Super+W   Start/stop recording, language detected (EN or ES)
+#   dictate.sh en|es                  Same, forcing the language (no shortcut; CLI only)
 #   dictate.sh copy         Super+R   Copy last transcription to clipboard
 #   dictate.sh cancel       Super+C   Cancel recording, discard audio
 #   dictate.sh server-kill  Super+Shift+C  Cancel + unload model from RAM
@@ -105,12 +105,12 @@ if [ "$1" = "copy" ]; then
 fi
 
 # ── Validate language ────────────────────────────────────────────────────────
-LANG="${1:-en}"
-if [[ "$LANG" != "en" && "$LANG" != "es" ]]; then
+LANG="${1:-auto}"
+if [[ "$LANG" != "en" && "$LANG" != "es" && "$LANG" != "auto" ]]; then
     exit 1
 fi
 
-# ── If currently recording → stop and transcribe (any Super+W/E stops it) ───
+# ── If currently recording → stop and transcribe (any dictation key stops it)
 if [ -f "$PID_FILE" ]; then
     # Prevent double-tap race
     if [ -f "$LOCK_FILE" ]; then

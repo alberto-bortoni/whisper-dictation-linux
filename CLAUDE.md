@@ -6,9 +6,9 @@ Project context for AI assistants working on this repo. Read this first; the hum
 
 Keyboard-driven dictation tool for Linux. Pipeline:
 
-1. User hits `Super+W` (English) or `Super+E` (Spanish)
+1. User hits `Super+W` (`dictate.sh auto` — one key for English and Spanish; the server detects which)
 2. `dictate.sh` starts `arecord` writing to `/tmp/dictation_recording.wav`
-3. User hits the shortcut again to stop (either Super+W or Super+E — language is locked at start)
+3. User hits `Super+W` again to stop
 4. Audio is sent over a Unix socket to a persistent server (`whisper_server.py`) that keeps the whisper model resident in RAM
 5. Transcribed text is written to `/tmp/dictation_result.txt`
 6. User hits `Super+R` to paste it (currently via `xclip` + `xdotool ctrl+v`)
@@ -57,7 +57,7 @@ whisper-dictation/
 | `/tmp/whisper_server.pid` | Whisper server PID |
 | `/tmp/whisper_server.log` | Whisper server log |
 
-States: `off`, `loading`, `ready`, `recording_en`, `recording_es`, `transcribing`, `result`, `paste`, `copied`
+States: `off`, `loading`, `ready`, `recording_en`, `recording_es`, `recording_auto`, `transcribing`, `result`, `paste`, `copied`
 
 `paste` is Wayland-only: `dictate.sh copy` sets it to ask the GNOME extension to inject Ctrl+V, and the extension writes `copied` once it has. On X11 `dictate.sh` pastes with `xdotool` itself and `paste` is never used.
 
@@ -112,6 +112,10 @@ nvidia-smi | head -20
 ```
 
 This determines whether torch+CUDA are already installed (just add `faster-whisper`) or whether the env is pure-CPU (full reinstall path).
+
+## Auto language mode (on `main`, deployed 2026-10-05)
+
+Super+W runs `dictate.sh auto`, the only dictation shortcut (Super+E/Spanish was removed 2026-10-05 at the user's request; they only speak EN or ES and never switch mid-dictation). `auto` is also the default when no argument is given; `en`/`es` remain as CLI-only forced modes. `dictate.sh auto` records without a language; the server runs `detect_language()` and takes the more probable of `DICTATION_AUTO_LANGS` (default `en,es`) rather than Whisper's unrestricted top pick, which can land on Portuguese/Galician. Logged as `Detected: en=… es=… → xx`. Costs ~0.45s per dictation (one extra encoder pass on the first 30s — inherent to any auto-detect, VAD is not the cost). Tested 2026-10-05 on 3 real dictations at full length, 3s and 1.5s: 9/9 correct, none borderline. Motivation: pressing Super+W on Spanish speech makes Whisper *translate* to English rather than transcribe. Forced `en`/`es` still work. The extension needs a re-login to show `recording_auto` (an old extension maps unknown states to hidden).
 
 ## Known bugs
 
